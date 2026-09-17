@@ -45,7 +45,7 @@ FROM mvrecon-builder AS spark-builder
 RUN curl -sSL https://bit.ly/install-xq | bash
 WORKDIR /build/bigstitcher-spark
 ARG BIGSTITCHER_SPARK_REPO=https://github.com/e11bio/BigStitcher-Spark.git
-ARG BIGSTITCHER_SPARK_REF=f35b85058684e58f8f809d6e155ec3d9372bd180
+ARG BIGSTITCHER_SPARK_REF=597f54a89ee33184707889a6fd8d571fc46483fc
 ARG MVRECON_VERSION=8.0.0
 ARG MPICBG_VERSION=1.6.7-SNAPSHOT
 RUN git init . \
