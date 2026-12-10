@@ -1,86 +1,93 @@
-ARG SPARK_VERSION=3.3.2-scala2.12-java17-ubuntu24.04
+# BigStitcher-Spark 0.1.6 with the e11bio fixes, built against the e11bio multiview-reconstruction (9.1.4) and mpicbg
+# (1.6.7) forks, on Spark 4.1.2 and Java 21 (e11bio preprocessing pipeline, pp-i51n4.1). Every upstream
+# BigStitcher-Spark release from 0.1.0 needs Java 21 and Spark 4.1 (spark-core_2.13 4.1.2, provided by this base).
 
-# Stage 1: Build patched mpicbg (concurrent solver fix + deterministic tile order)
-FROM azul/zulu-openjdk:8-latest AS mpicbg-builder
-RUN apt-get update -y && apt-get install -y git maven curl
+# The Spark base, pinned by digest: its tag is mutable, and a rebuild must not move it silently. It is the build of
+# JaneliaSciComp/containers' ome-zarr branch, spark/4.1.2-scala2.13-java21-ubuntu24.04 (an OCI index digest, read from
+# GHCR on 2026-12-10).
+ARG SPARK_BASE=ghcr.io/janeliascicomp/spark:4.1.2-scala2.13-java21-ubuntu24.04@sha256:58cbd733449ed058e17ff81b517f2c7226b99969307531615cde2f14fb0bf669
 
-# multiview-reconstruction has one Swing panel that imports javafx, and its pom leaves the
-# openjfx dependencies commented out: upstream builds it with a JDK that bundles JavaFX
-# (their CI asks setup-java for zulu 8 'jdk+fx'). This image's JDK does not, so fetch that
-# one and build with it. Pinned by exact version; the URL is Azul's public CDN.
-ARG ZULU_FX_URL=https://cdn.azul.com/zulu/bin/zulu8.96.0.19-ca-fx-jdk8.0.502-linux_x64.tar.gz
-RUN mkdir -p /opt/zulu-fx \
-    && curl -sSL ${ZULU_FX_URL} | tar -xz -C /opt/zulu-fx --strip-components=1 \
-    && test -f /opt/zulu-fx/jre/lib/ext/jfxrt.jar \
-    && /opt/zulu-fx/bin/java -version
-ENV JAVA_HOME=/opt/zulu-fx
-ENV PATH=/opt/zulu-fx/bin:${PATH}
-
-WORKDIR /build/mpicbg
+# Each fork is fetched at a full commit (CI: from GitHub). A local build points the *_REPO args at file:// URLs of
+# local clones mounted into the build (podman build -v <clones>:/src:ro), so nothing has to be pushed first. Declared
+# before the first FROM so that the runtime stage can label the image with the commits it was built from.
 ARG MPICBG_REPO=https://github.com/e11bio/mpicbg.git
-# Pin to a specific commit (not a branch tip) so the container build is
-# reproducible — branch-pinning bit us when an upstream fix wasn't picked up
-# without a manual rebuild trigger.
-ARG MPICBG_REF=7356b7bcc315f388f6243f68779f4fd880ef7ce6
-RUN git init . \
-    && git fetch --depth 1 ${MPICBG_REPO} ${MPICBG_REF} \
-    && git checkout FETCH_HEAD \
-    && mvn clean install -DskipTests -pl mpicbg
-
-# Stage 2: Build patched multiview-reconstruction against that mpicbg
-# (e11bio fork = the 8.0.0 release tag, the version BigStitcher-Spark builds against,
-# plus the one commit that re-enables the concurrent tile optimizer)
-FROM mpicbg-builder AS mvrecon-builder
-WORKDIR /build/mvrecon
+ARG MPICBG_REF=715a4d705997351e9d2e4a1d46863c859cb9445b
 ARG MVRECON_REPO=https://github.com/e11bio/multiview-reconstruction.git
-ARG MVRECON_REF=d96a5673001e1e6cc73a8188fe1d0a99719d6b95
-ARG MPICBG_VERSION=1.6.7-SNAPSHOT
-RUN git init . \
-    && git fetch --depth 1 ${MVRECON_REPO} ${MVRECON_REF} \
-    && git checkout FETCH_HEAD \
-    && mvn clean install -DskipTests -Dmpicbg.mpicbg.version=${MPICBG_VERSION}
-
-# Stage 3: Build BigStitcher-Spark fat jar against our mvrecon and mpicbg
-FROM mvrecon-builder AS spark-builder
-RUN curl -sSL https://bit.ly/install-xq | bash
-WORKDIR /build/bigstitcher-spark
+ARG MVRECON_REF=14c00eacbde5fc4e73b52d2ab02bb1a825100764
 ARG BIGSTITCHER_SPARK_REPO=https://github.com/e11bio/BigStitcher-Spark.git
-ARG BIGSTITCHER_SPARK_REF=597f54a89ee33184707889a6fd8d571fc46483fc
-ARG MVRECON_VERSION=8.0.0
-ARG MPICBG_VERSION=1.6.7-SNAPSHOT
-RUN git init . \
-    && git fetch --depth 1 ${BIGSTITCHER_SPARK_REPO} ${BIGSTITCHER_SPARK_REF} \
-    && git checkout FETCH_HEAD \
-    && mvn clean package -Pfatjar -DskipTests \
-        -Dmultiview-reconstruction.version=${MVRECON_VERSION} \
-        -Dmpicbg.mpicbg.version=${MPICBG_VERSION}
+ARG BIGSTITCHER_SPARK_REF=b63c12815a743857512413e195e415b268d29e4b
 
-# Find the built jar
-RUN xq -x '/project/artifactId' pom.xml > target-name \
-    && xq -x '/project/version' pom.xml > target-version \
-    && mv target/$(cat target-name)-$(cat target-version).jar /build/app.jar
+# Stage 1: the three forks, with JDK 21. None needs JavaFX any more (multiview-reconstruction removed it in
+# e29fbca60, so the Zulu FX JDK 8 of the 8.0.0 builds is gone). The official Maven image, pinned by digest (Maven
+# 3.9.11 on Temurin 21, Ubuntu 24.04): pom-scijava-base 22 asks for Maven 3.6.3 or later and the parents for JDK 21.
+FROM docker.io/library/maven:3.9.11-eclipse-temurin-21@sha256:6fdc855a6ed81d288ca7ca37ac6ff5e9308b612485c0801d70b25a858c83d237 AS builder
+RUN apt-get update -y && apt-get install -y git \
+    && rm -rf /var/lib/apt/lists/* \
+    && git config --global --add safe.directory '*'
 
-# The fat jar must contain OUR mvrecon and OUR mpicbg, not the released ones. Both
-# resolve from the local repository this image populated, which is easy to get wrong
-# silently, so assert it rather than trusting the resolution order.
-RUN javap -c -cp /build/app.jar net.preibisch.mvrecon.process.interestpointregistration.global.GlobalOptIterative \
-        | grep -q "optimizeConcurrently" \
-    && javap -p -cp /build/app.jar mpicbg.models.TileUtil | grep -q "optimizeColored" \
+ARG MPICBG_REPO
+ARG MPICBG_REF
+ARG MVRECON_REPO
+ARG MVRECON_REF
+ARG BIGSTITCHER_SPARK_REPO
+ARG BIGSTITCHER_SPARK_REF
+
+# mpicbg 1.6.7-e11.1: release 1.6.7 + the disconnected-tile skip, the seeded and sorted tile order, the coloured
+# schedule and insertion-ordered matches. Its own two tests run; -am installs the parent pom too, which the
+# multiview-reconstruction build needs to resolve this version.
+WORKDIR /build/mpicbg
+RUN git init -q . \
+    && git fetch -q --depth 1 ${MPICBG_REPO} ${MPICBG_REF} \
+    && git checkout -q FETCH_HEAD \
+    && mvn -B clean install -pl mpicbg -am \
+        -Dtest='TileUtilConcurrentTest,TileUtilColoredTest' -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false
+
+# multiview-reconstruction 9.1.4-e11.1: release 9.1.4 + the stable link removal, the stable stitching-results XML and
+# the per-instance link-removal floor; its pom names mpicbg 1.6.7-e11.1.
+WORKDIR /build/mvrecon
+RUN git init -q . \
+    && git fetch -q --depth 1 ${MVRECON_REPO} ${MVRECON_REF} \
+    && git checkout -q FETCH_HEAD \
+    && mvn -B clean install -DskipTests
+
+# BigStitcher-Spark 0.1.6-e11.1: release 0.1.6 + --useWholeImage, the channel-extent fix, --minMaxError, the canonical
+# pair order and the container check; its pom names the two forks above and n5-zarr 2.0.2. -Pfatjar attaches the
+# Spark-free shaded jar with the classifier "cluster"; the plain jar beside it is NOT the one to ship.
+WORKDIR /build/bigstitcher-spark
+RUN git init -q . \
+    && git fetch -q --depth 1 ${BIGSTITCHER_SPARK_REPO} ${BIGSTITCHER_SPARK_REF} \
+    && git checkout -q FETCH_HEAD \
+    && mvn -B clean package -Pfatjar \
+        -Dtest='TestSparkFusionZarrChannelExtent' -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false \
+    && cp target/BigStitcher-Spark-*-cluster.jar /build/app.jar
+
+# The jar must carry OUR forks, not released builds that happen to resolve first: each check names a member only the
+# e11bio code has. The coloured schedule and seed (mpicbg), the per-instance floor (multiview-reconstruction) and the
+# Solver's --minMaxError (BigStitcher-Spark); and the renamed fusion class must be there.
+RUN javap -p -cp /build/app.jar mpicbg.models.TileUtil | grep -q "optimizeColored" \
     && javap -p -cp /build/app.jar mpicbg.models.TileUtil | grep -q "defaultSeed" \
     && javap -p -cp /build/app.jar net.preibisch.mvrecon.process.interestpointregistration.global.convergence.SimpleIterativeConvergenceStrategy \
         | grep -q "getMinMaxError" \
     && javap -p -cp /build/app.jar net.preibisch.bigstitcher.spark.Solver | grep -q "minMaxError" \
-    && echo "fat jar carries the e11bio mvrecon and mpicbg"
+    && javap -p -cp /build/app.jar net.preibisch.bigstitcher.spark.SparkFusion > /dev/null \
+    && echo "fat jar carries the e11bio BigStitcher-Spark, multiview-reconstruction and mpicbg"
 
-# Stage 4: Final runtime image
-FROM ghcr.io/janeliascicomp/spark:${SPARK_VERSION}
+# Stage 2: the runtime image
+FROM ${SPARK_BASE}
+
+ARG MPICBG_REF
+ARG MVRECON_REF
+ARG BIGSTITCHER_SPARK_REF
 
 LABEL \
     org.opencontainers.image.title="BigStitcher Spark (E11 prepipe)" \
-    org.opencontainers.image.description="BigStitcher-Spark built against the e11bio mpicbg and multiview-reconstruction forks" \
+    org.opencontainers.image.description="BigStitcher-Spark 0.1.6 built against the e11bio multiview-reconstruction and mpicbg forks, on Spark 4.1.2 / Java 21" \
     org.opencontainers.image.authors="andrewc@e11.bio" \
     org.opencontainers.image.source="https://github.com/e11bio/prepipe-containers" \
-    org.opencontainers.image.licenses="GPL-2.0-or-later"
+    org.opencontainers.image.licenses="GPL-2.0-or-later" \
+    bio.e11.prepipe.mpicbg-ref="${MPICBG_REF}" \
+    bio.e11.prepipe.mvrecon-ref="${MVRECON_REF}" \
+    bio.e11.prepipe.bigstitcher-spark-ref="${BIGSTITCHER_SPARK_REF}"
 
 USER root
 
@@ -90,15 +97,14 @@ RUN apt-get update -y || (sleep 30 && apt-get update -y) && \
         libzstd1 libzstd-dev libhdf5-dev && \
     rm -rf /var/lib/apt/lists/*
 
-# /opt/scripts/runapp.sh (from the Janelia base image) expands
-# ${additional_spark_config[@]} unquoted, so any --spark-conf value containing a space -
-# two -D java options, say - is word-split and reaches spark-submit as stray arguments,
-# which makes it print its usage and exit 1. That is how the solver's schedule/seed
-# properties are passed, so quote it. The grep fails the build if the script changes
-# shape and the sed silently stops matching.
+# /opt/scripts/runapp.sh (from the Janelia base image) expands ${additional_spark_config[@]} unquoted (still so in the
+# 4.1.2 base, runapp.sh:83), so any --spark-conf value containing a space - two -D java options, say - is word-split
+# and reaches spark-submit as stray arguments, which makes it print its usage and exit 1. That is how the solver's
+# schedule/seed properties are passed, so quote it. The grep fails the build if the script changes shape and the sed
+# silently stops matching.
 RUN sed -i 's|^\( *\)${additional_spark_config\[@\]}$|\1"${additional_spark_config[@]}"|' /opt/scripts/runapp.sh \
     && grep -qF '"${additional_spark_config[@]}"' /opt/scripts/runapp.sh
 
 WORKDIR /app
-COPY --from=spark-builder /build/bigstitcher-spark/LICENSE /app/LICENSE
-COPY --from=spark-builder /build/app.jar /app/app.jar
+COPY --from=builder /build/bigstitcher-spark/LICENSE /app/LICENSE
+COPY --from=builder /build/app.jar /app/app.jar
