@@ -15,7 +15,7 @@ ARG MPICBG_REF=715a4d705997351e9d2e4a1d46863c859cb9445b
 ARG MVRECON_REPO=https://github.com/e11bio/multiview-reconstruction.git
 ARG MVRECON_REF=14c00eacbde5fc4e73b52d2ab02bb1a825100764
 ARG BIGSTITCHER_SPARK_REPO=https://github.com/e11bio/BigStitcher-Spark.git
-ARG BIGSTITCHER_SPARK_REF=b63c12815a743857512413e195e415b268d29e4b
+ARG BIGSTITCHER_SPARK_REF=35e9564e616333c60ec66a3a5aee8b3998aae20a
 
 # Stage 1: the three forks, with JDK 21. None needs JavaFX any more (multiview-reconstruction removed it in
 # e29fbca60, so the Zulu FX JDK 8 of the 8.0.0 builds is gone). The official Maven image, pinned by digest (Maven
