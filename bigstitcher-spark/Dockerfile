@@ -13,9 +13,13 @@ ARG SPARK_BASE=ghcr.io/janeliascicomp/spark:4.1.2-scala2.13-java21-ubuntu24.04@s
 ARG MPICBG_REPO=https://github.com/e11bio/mpicbg.git
 ARG MPICBG_REF=715a4d705997351e9d2e4a1d46863c859cb9445b
 ARG MVRECON_REPO=https://github.com/e11bio/multiview-reconstruction.git
-ARG MVRECON_REF=14c00eacbde5fc4e73b52d2ab02bb1a825100764
+ARG MVRECON_REF=5740461ecad95587535e84d17f4f4d9b3eb8a9d7
+# The two commits that add the fork's own tests without their fixes: the build runs each test there and requires it
+# to fail on its own assertion, then runs both at MVRECON_REF, where they must pass.
+ARG MVRECON_RANSAC_RED_REF=1791a7675e2d5d414aa8912b7a6b7325de1e2cdd
+ARG MVRECON_FILL_RED_REF=25bb3ea7446e4f4c6af2e335f8528c73bdfe4f31
 ARG BIGSTITCHER_SPARK_REPO=https://github.com/e11bio/BigStitcher-Spark.git
-ARG BIGSTITCHER_SPARK_REF=35e9564e616333c60ec66a3a5aee8b3998aae20a
+ARG BIGSTITCHER_SPARK_REF=2c3738a9d6deae8c685b093bb25fa3f543197b72
 
 # Stage 1: the three forks, with JDK 21. None needs JavaFX any more (multiview-reconstruction removed it in
 # e29fbca60, so the Zulu FX JDK 8 of the 8.0.0 builds is gone). The official Maven image, pinned by digest (Maven
@@ -29,6 +33,8 @@ ARG MPICBG_REPO
 ARG MPICBG_REF
 ARG MVRECON_REPO
 ARG MVRECON_REF
+ARG MVRECON_RANSAC_RED_REF
+ARG MVRECON_FILL_RED_REF
 ARG BIGSTITCHER_SPARK_REPO
 ARG BIGSTITCHER_SPARK_REF
 
@@ -42,16 +48,37 @@ RUN git init -q . \
     && mvn -B clean install -pl mpicbg -am \
         -Dtest='TileUtilConcurrentTest,TileUtilColoredTest' -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false
 
-# multiview-reconstruction 9.1.4-e11.1: release 9.1.4 + the stable link removal, the stable stitching-results XML and
-# the per-instance link-removal floor; its pom names mpicbg 1.6.7-e11.1.
+# multiview-reconstruction 9.1.4-e11.2: release 9.1.4 + the stable link removal, the stable stitching-results XML, the
+# per-instance link-removal floor, the RANSAC filter of before 9.1 (maxTrust 4, as mpicbg's 5-argument filterRansac;
+# upstream's default is 3) and fill_value 0 on every zarr v2 pyramid level (upstream's is null); its pom names mpicbg
+# 1.6.7-e11.1. The last two come with tests, run red first: each at the commit that adds it, without its fix, where it
+# must fail on its own assertion (a pass, or a failure of any other kind, stops the build), then both at the fork's
+# head, where they must pass.
 WORKDIR /build/mvrecon
 RUN git init -q . \
+    && git fetch -q --depth 1 ${MVRECON_REPO} ${MVRECON_RANSAC_RED_REF} \
+    && git checkout -q FETCH_HEAD \
+    && { if mvn -B clean test -Dtest=RANSACDefaultFilterTest -Dsurefire.failIfNoSpecifiedTests=false; then \
+            echo "RANSACDefaultFilterTest passed against upstream's default maxTrust; it must fail there"; exit 1; fi; } \
+    && grep -q "Tests run: 3, Failures: 2, Errors: 0" target/surefire-reports/*RANSACDefaultFilterTest.txt \
+    && grep -q "dropped a match that mpicbg" target/surefire-reports/*RANSACDefaultFilterTest.txt \
+    && echo "red as it must be: RANSACDefaultFilterTest against upstream's default maxTrust" \
+    && git fetch -q --depth 1 ${MVRECON_REPO} ${MVRECON_FILL_RED_REF} \
+    && git checkout -q FETCH_HEAD \
+    && { if mvn -B clean test -Dtest=ZarrV2PyramidFillValueTest -Dsurefire.failIfNoSpecifiedTests=false; then \
+            echo "ZarrV2PyramidFillValueTest passed against the null fill value; it must fail there"; exit 1; fi; } \
+    && grep -q "Tests run: 1, Failures: 1, Errors: 0" target/surefire-reports/*ZarrV2PyramidFillValueTest.txt \
+    && grep -q "fill_value is not 0" target/surefire-reports/*ZarrV2PyramidFillValueTest.txt \
+    && echo "red as it must be: ZarrV2PyramidFillValueTest against the null fill value" \
     && git fetch -q --depth 1 ${MVRECON_REPO} ${MVRECON_REF} \
     && git checkout -q FETCH_HEAD \
-    && mvn -B clean install -DskipTests
+    && mvn -B clean install \
+        -Dtest='RANSACDefaultFilterTest,ZarrV2PyramidFillValueTest' -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false \
+    && echo "green: both tests pass at the fork's head"
 
-# BigStitcher-Spark 0.1.6-e11.1: release 0.1.6 + --useWholeImage, the channel-extent fix, --minMaxError, the canonical
-# pair order and the container check; its pom names the two forks above and n5-zarr 2.0.2. -Pfatjar attaches the
+# BigStitcher-Spark 0.1.6-e11.3: release 0.1.6 + --useWholeImage, the channel-extent fix, --minMaxError, the canonical
+# pair order, the container check and detection's DoG edges and cells of before 0.1 (mirror-double, {128, 128, 64});
+# its pom names the two forks above and n5-zarr 2.0.2. -Pfatjar attaches the
 # Spark-free shaded jar with the classifier "cluster"; the plain jar beside it is NOT the one to ship.
 WORKDIR /build/bigstitcher-spark
 RUN git init -q . \
@@ -62,13 +89,19 @@ RUN git init -q . \
     && cp target/BigStitcher-Spark-*-cluster.jar /build/app.jar
 
 # The jar must carry OUR forks, not released builds that happen to resolve first: each check names a member only the
-# e11bio code has. The coloured schedule and seed (mpicbg), the per-instance floor (multiview-reconstruction) and the
-# Solver's --minMaxError (BigStitcher-Spark); and the renamed fusion class must be there.
+# e11bio code has. The coloured schedule and seed (mpicbg); the per-instance floor, the RANSAC filter's default maxTrust
+# of 4 and the pyramid levels' fill value (multiview-reconstruction); the Solver's --minMaxError and detection's
+# mirror-double edges (BigStitcher-Spark); and the renamed fusion class must be there.
 RUN javap -p -cp /build/app.jar mpicbg.models.TileUtil | grep -q "optimizeColored" \
     && javap -p -cp /build/app.jar mpicbg.models.TileUtil | grep -q "defaultSeed" \
     && javap -p -cp /build/app.jar net.preibisch.mvrecon.process.interestpointregistration.global.convergence.SimpleIterativeConvergenceStrategy \
         | grep -q "getMinMaxError" \
+    && javap -c -p -cp /build/app.jar net.preibisch.mvrecon.process.interestpointregistration.pairwise.methods.ransac.RANSACParameters \
+        | grep -B1 "putstatic.*Field max_trust:D" | grep -q "double 4.0d" \
+    && javap -p -cp /build/app.jar net.preibisch.mvrecon.process.n5api.N5ApiTools | grep -q "levelAttributes" \
     && javap -p -cp /build/app.jar net.preibisch.bigstitcher.spark.Solver | grep -q "minMaxError" \
+    && javap -c -p -cp /build/app.jar net.preibisch.bigstitcher.spark.SparkInterestPointDetection | grep -q "extendMirrorDouble" \
+    && ! javap -c -p -cp /build/app.jar net.preibisch.bigstitcher.spark.SparkInterestPointDetection | grep -q "extendMirrorSingle" \
     && javap -p -cp /build/app.jar net.preibisch.bigstitcher.spark.SparkFusion > /dev/null \
     && echo "fat jar carries the e11bio BigStitcher-Spark, multiview-reconstruction and mpicbg"
 
