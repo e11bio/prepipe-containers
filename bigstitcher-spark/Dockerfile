@@ -11,15 +11,17 @@ ARG SPARK_BASE=ghcr.io/janeliascicomp/spark:4.1.2-scala2.13-java21-ubuntu24.04@s
 # local clones mounted into the build (podman build -v <clones>:/src:ro), so nothing has to be pushed first. Declared
 # before the first FROM so that the runtime stage can label the image with the commits it was built from.
 ARG MPICBG_REPO=https://github.com/e11bio/mpicbg.git
-ARG MPICBG_REF=f89929f477befede0d097b0e7a5cc6b4e9f8f1d4
+ARG MPICBG_REF=688e571be0fc18ec558faf3376a3935abefd332d
 # The determinism property tests (pp-i51n4.5): for each fix they cover, a side branch holding the fork's head and its
 # tests with only that fix taken out by hand. The build runs that fix's tests there and requires them to fail on their
 # own assertions, in an exact count, then runs every test at the fork's head, where they must pass.
 ARG MPICBG_RED_265B553_REF=d55541d5210295813e1a002d32e45e68e0b5d7a6
 ARG MPICBG_RED_EDB6FC2_REF=1d847284937dde9528683ca1f37958ece37d5003
 ARG MPICBG_RED_FB14753_REF=d2fe0a14ab0977c6bc4da1c7f6cef7b07ea58e80
+# pp-i51n4.6's: RANSAC drawing from a generator of its own.
+ARG MPICBG_RED_BCEEAAD_REF=c00610888ac906f7dc9480467c412cc79a1d40b7
 ARG MVRECON_REPO=https://github.com/e11bio/multiview-reconstruction.git
-ARG MVRECON_REF=515a55765bad3c125388e096a08e37c4a1434ed6
+ARG MVRECON_REF=90c2eca6b5ce9950487fc49da3d5502bcc1d440f
 # The two commits that add the fork's own tests without their fixes: the build runs each test there and requires it
 # to fail on its own assertion, then runs both at MVRECON_REF, where they must pass.
 ARG MVRECON_RANSAC_RED_REF=1791a7675e2d5d414aa8912b7a6b7325de1e2cdd
@@ -28,8 +30,10 @@ ARG MVRECON_FILL_RED_REF=25bb3ea7446e4f4c6af2e335f8528c73bdfe4f31
 ARG MVRECON_RED_A6F72097C_REF=775f2e865aeca930b12c3972e816540a270533f0
 ARG MVRECON_RED_383D4ADB4_REF=4b08c1b54603e626184e99b4370cc58c6b7c3a3a
 ARG MVRECON_RED_C66DFF885_REF=151378dc65e0e3cb11cbdb061c02c890089965c5
+# pp-i51n4.6's: computeRANSAC seeded per call from its candidates.
+ARG MVRECON_RED_44B4B4226_REF=31915c5f39cb2a53345986cbc3c337fe2b042284
 ARG BIGSTITCHER_SPARK_REPO=https://github.com/e11bio/BigStitcher-Spark.git
-ARG BIGSTITCHER_SPARK_REF=fe66ba4736c12f3116934a73ae9ab228e8e8d6a8
+ARG BIGSTITCHER_SPARK_REF=e9eaa75bb0b4400d06d67112c705d7b3dce9fec1
 # The commit that adds the fork's test of match's result order without its fix: the build runs the test there and
 # requires it to fail on its own assertion, then runs it at BIGSTITCHER_SPARK_REF, where it must pass.
 ARG BIGSTITCHER_SPARK_ORDER_RED_REF=0446e9d8b7e46f4e585332df6cb88ed4dd580511
@@ -57,15 +61,17 @@ ARG BIGSTITCHER_SPARK_ORDER_RED_REF
 ARG MPICBG_RED_265B553_REF
 ARG MPICBG_RED_EDB6FC2_REF
 ARG MPICBG_RED_FB14753_REF
+ARG MPICBG_RED_BCEEAAD_REF
 ARG MVRECON_RED_A6F72097C_REF
 ARG MVRECON_RED_383D4ADB4_REF
 ARG MVRECON_RED_C66DFF885_REF
+ARG MVRECON_RED_44B4B4226_REF
 ARG BIGSTITCHER_SPARK_RED_B2DA21D_REF
 ARG BIGSTITCHER_SPARK_RED_96ADEA7_REF
 
-# mpicbg 1.6.7-e11.1: release 1.6.7 + the disconnected-tile skip, the seeded and sorted tile order, the coloured
-# schedule and insertion-ordered matches. Its own two tests run; -am installs the parent pom too, which the
-# multiview-reconstruction build needs to resolve this version.
+# mpicbg 1.6.7-e11.2: release 1.6.7 + the disconnected-tile skip, the seeded and sorted tile order, the coloured
+# schedule, insertion-ordered matches and RANSAC overloads that draw from a generator of their own. Its own two tests
+# run; -am installs the parent pom too, which the multiview-reconstruction build needs to resolve this version.
 # The determinism property tests (DeterminismPropertyTest) run red first, one red ref per fix (see the ARGs above).
 WORKDIR /build/mpicbg
 RUN git init -q . \
@@ -81,17 +87,19 @@ RUN git init -q . \
         "Tests run: 1, Failures: 1, Errors: 0" "one thread with a seed gave different models" \
     && red ${MPICBG_RED_FB14753_REF} 'DeterminismPropertyTest#theColouredScheduleIsBitIdenticalWhateverTheThreadCount' \
         "Tests run: 1, Failures: 1, Errors: 0" "the coloured schedule gave different models" \
+    && red ${MPICBG_RED_BCEEAAD_REF} 'DeterminismPropertyTest#aGivenGeneratorDecidesRansacsDrawsWhateverTheSharedOneDid+theOldSignaturesStillDrawFromTheSharedGenerator' \
+        "Tests run: 2, Failures: 2, Errors: 0" "the old signature no longer draws as the new one does" \
     && git fetch -q --depth 1 ${MPICBG_REPO} ${MPICBG_REF} \
     && git checkout -q FETCH_HEAD \
     && mvn -B clean install -pl mpicbg -am \
         -Dtest='TileUtilConcurrentTest,TileUtilColoredTest,DeterminismPropertyTest' -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false
 
-# multiview-reconstruction 9.1.4-e11.2: release 9.1.4 + the stable link removal, the stable stitching-results XML, the
-# per-instance link-removal floor, the RANSAC filter of before 9.1 (maxTrust 4, as mpicbg's 5-argument filterRansac;
-# upstream's default is 3) and fill_value 0 on every zarr v2 pyramid level (upstream's is null); its pom names mpicbg
-# 1.6.7-e11.1. The last two come with tests, run red first: each at the commit that adds it, without its fix, where it
-# must fail on its own assertion (a pass, or a failure of any other kind, stops the build), then both at the fork's
-# head, where they must pass.
+# multiview-reconstruction 9.1.4-e11.3: release 9.1.4 + the stable link removal, the stable stitching-results XML, the
+# per-instance link-removal floor, RANSAC seeded per call from its candidates, the RANSAC filter of before 9.1 (maxTrust
+# 4, as mpicbg's 5-argument filterRansac; upstream's default is 3) and fill_value 0 on every zarr v2 pyramid level
+# (upstream's is null); its pom names mpicbg 1.6.7-e11.2. The last two come with tests, run red first: each at the
+# commit that adds it, without its fix, where it must fail on its own assertion (a pass, or a failure of any other kind,
+# stops the build), then both at the fork's head, where they must pass; the property tests cover the rest.
 WORKDIR /build/mvrecon
 RUN git init -q . \
     && git fetch -q --depth 1 ${MVRECON_REPO} ${MVRECON_RANSAC_RED_REF} \
@@ -120,13 +128,15 @@ RUN git init -q . \
         "Tests run: 1, Failures: 1, Errors: 0" "the stitching results XML differs" \
     && red ${MVRECON_RED_C66DFF885_REF} 'DeterminismPropertyTest#eachConvergenceStrategyKeepsItsOwnFloor' \
         "Tests run: 1, Failures: 1, Errors: 0" "making a second strategy changed the first one" \
+    && red ${MVRECON_RED_44B4B4226_REF} 'DeterminismPropertyTest#aPairsInliersDoNotDependOnEarlierRansacCallsInTheJvm+aPairsInliersDoNotDependOnRansacCallsRunningAlongside' \
+        "Tests run: 2, Failures: 2, Errors: 0" "computeRANSAC gave other inliers after" \
     && git fetch -q --depth 1 ${MVRECON_REPO} ${MVRECON_REF} \
     && git checkout -q FETCH_HEAD \
     && mvn -B clean install \
         -Dtest='RANSACDefaultFilterTest,ZarrV2PyramidFillValueTest,DeterminismPropertyTest' -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false \
     && echo "green: the fork's tests pass at its head"
 
-# BigStitcher-Spark 0.1.6-e11.4: release 0.1.6 + --useWholeImage, the channel-extent fix, --minMaxError, the canonical
+# BigStitcher-Spark 0.1.6-e11.5: release 0.1.6 + --useWholeImage, the channel-extent fix, --minMaxError, the canonical
 # pair order, the container check, detection's DoG edges and cells of before 0.1 (mirror-double, {128, 128, 64}) and
 # match's results in the canonical pair order; its pom names the two forks above and n5-zarr 2.0.2. The last comes
 # with a test, run red first: at the commit that adds it, without its fix, where it must fail on its own assertion (a
@@ -159,12 +169,16 @@ RUN git init -q . \
     && echo "green: the fork's tests pass at its head"
 
 # The jar must carry OUR forks, not released builds that happen to resolve first: each check names a member only the
-# e11bio code has. The coloured schedule and seed (mpicbg); the per-instance floor, the RANSAC filter's default maxTrust
-# of 4 and the pyramid levels' fill value (multiview-reconstruction); the Solver's --minMaxError, detection's
+# e11bio code has. The coloured schedule and seed, and RANSAC's overloads taking a generator (mpicbg); the per-instance
+# floor, the RANSAC filter's default maxTrust of 4, the pyramid levels' fill value and RANSAC's per-call seed
+# (multiview-reconstruction); the Solver's --minMaxError, detection's
 # mirror-double edges and match's sorted results (BigStitcher-Spark: inPairOrder sorts, which the red ref's does not);
 # and the renamed fusion class must be there.
 RUN javap -p -cp /build/app.jar mpicbg.models.TileUtil | grep -q "optimizeColored" \
     && javap -p -cp /build/app.jar mpicbg.models.TileUtil | grep -q "defaultSeed" \
+    && javap -p -cp /build/app.jar mpicbg.models.AbstractModel | grep -q "filterRansac(.*java.util.Random)" \
+    && javap -p -cp /build/app.jar net.preibisch.mvrecon.process.interestpointregistration.pairwise.methods.ransac.RANSAC \
+        | grep -q "seedOf" \
     && javap -p -cp /build/app.jar net.preibisch.mvrecon.process.interestpointregistration.global.convergence.SimpleIterativeConvergenceStrategy \
         | grep -q "getMinMaxError" \
     && javap -c -p -cp /build/app.jar net.preibisch.mvrecon.process.interestpointregistration.pairwise.methods.ransac.RANSACParameters \
