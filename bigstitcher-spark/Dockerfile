@@ -11,18 +11,31 @@ ARG SPARK_BASE=ghcr.io/janeliascicomp/spark:4.1.2-scala2.13-java21-ubuntu24.04@s
 # local clones mounted into the build (podman build -v <clones>:/src:ro), so nothing has to be pushed first. Declared
 # before the first FROM so that the runtime stage can label the image with the commits it was built from.
 ARG MPICBG_REPO=https://github.com/e11bio/mpicbg.git
-ARG MPICBG_REF=715a4d705997351e9d2e4a1d46863c859cb9445b
+ARG MPICBG_REF=f89929f477befede0d097b0e7a5cc6b4e9f8f1d4
+# The determinism property tests (pp-i51n4.5): for each fix they cover, a side branch holding the fork's head and its
+# tests with only that fix taken out by hand. The build runs that fix's tests there and requires them to fail on their
+# own assertions, in an exact count, then runs every test at the fork's head, where they must pass.
+ARG MPICBG_RED_265B553_REF=d55541d5210295813e1a002d32e45e68e0b5d7a6
+ARG MPICBG_RED_EDB6FC2_REF=1d847284937dde9528683ca1f37958ece37d5003
+ARG MPICBG_RED_FB14753_REF=d2fe0a14ab0977c6bc4da1c7f6cef7b07ea58e80
 ARG MVRECON_REPO=https://github.com/e11bio/multiview-reconstruction.git
-ARG MVRECON_REF=5740461ecad95587535e84d17f4f4d9b3eb8a9d7
+ARG MVRECON_REF=515a55765bad3c125388e096a08e37c4a1434ed6
 # The two commits that add the fork's own tests without their fixes: the build runs each test there and requires it
 # to fail on its own assertion, then runs both at MVRECON_REF, where they must pass.
 ARG MVRECON_RANSAC_RED_REF=1791a7675e2d5d414aa8912b7a6b7325de1e2cdd
 ARG MVRECON_FILL_RED_REF=25bb3ea7446e4f4c6af2e335f8528c73bdfe4f31
+# The determinism property tests' red refs, as for mpicbg above.
+ARG MVRECON_RED_A6F72097C_REF=775f2e865aeca930b12c3972e816540a270533f0
+ARG MVRECON_RED_383D4ADB4_REF=4b08c1b54603e626184e99b4370cc58c6b7c3a3a
+ARG MVRECON_RED_C66DFF885_REF=151378dc65e0e3cb11cbdb061c02c890089965c5
 ARG BIGSTITCHER_SPARK_REPO=https://github.com/e11bio/BigStitcher-Spark.git
-ARG BIGSTITCHER_SPARK_REF=d8e0c378a802406ae772cbfa45dff02498788d01
+ARG BIGSTITCHER_SPARK_REF=fe66ba4736c12f3116934a73ae9ab228e8e8d6a8
 # The commit that adds the fork's test of match's result order without its fix: the build runs the test there and
 # requires it to fail on its own assertion, then runs it at BIGSTITCHER_SPARK_REF, where it must pass.
 ARG BIGSTITCHER_SPARK_ORDER_RED_REF=0446e9d8b7e46f4e585332df6cb88ed4dd580511
+# The determinism property tests' red refs, as for mpicbg above.
+ARG BIGSTITCHER_SPARK_RED_B2DA21D_REF=a17c0a3d39bb8a5fac76f54e7bbb96e3b0bfa6cd
+ARG BIGSTITCHER_SPARK_RED_96ADEA7_REF=8f4393de26d8989f604506828de1fb83c19f6208
 
 # Stage 1: the three forks, with JDK 21. None needs JavaFX any more (multiview-reconstruction removed it in
 # e29fbca60, so the Zulu FX JDK 8 of the 8.0.0 builds is gone). The official Maven image, pinned by digest (Maven
@@ -41,16 +54,37 @@ ARG MVRECON_FILL_RED_REF
 ARG BIGSTITCHER_SPARK_REPO
 ARG BIGSTITCHER_SPARK_REF
 ARG BIGSTITCHER_SPARK_ORDER_RED_REF
+ARG MPICBG_RED_265B553_REF
+ARG MPICBG_RED_EDB6FC2_REF
+ARG MPICBG_RED_FB14753_REF
+ARG MVRECON_RED_A6F72097C_REF
+ARG MVRECON_RED_383D4ADB4_REF
+ARG MVRECON_RED_C66DFF885_REF
+ARG BIGSTITCHER_SPARK_RED_B2DA21D_REF
+ARG BIGSTITCHER_SPARK_RED_96ADEA7_REF
 
 # mpicbg 1.6.7-e11.1: release 1.6.7 + the disconnected-tile skip, the seeded and sorted tile order, the coloured
 # schedule and insertion-ordered matches. Its own two tests run; -am installs the parent pom too, which the
 # multiview-reconstruction build needs to resolve this version.
+# The determinism property tests (DeterminismPropertyTest) run red first, one red ref per fix (see the ARGs above).
 WORKDIR /build/mpicbg
 RUN git init -q . \
+    && red() { git fetch -q --depth 1 ${MPICBG_REPO} "$1" && git checkout -q FETCH_HEAD \
+        && { if mvn -B clean test -pl mpicbg -am "-Dtest=$2" -Dsurefire.failIfNoSpecifiedTests=false; then \
+                echo "$2 passed at the red ref $1; it must fail there"; return 1; fi; } \
+        && grep -q "$3" mpicbg/target/surefire-reports/*DeterminismPropertyTest.txt \
+        && grep -q "$4" mpicbg/target/surefire-reports/*DeterminismPropertyTest.txt \
+        && echo "red as it must be: $2 at $1"; } \
+    && red ${MPICBG_RED_265B553_REF} 'DeterminismPropertyTest#aTilesMatchesIterateInTheOrderTheyWereAdded+theSameMatchesInTheSameOrderGiveABitIdenticalFit' \
+        "Tests run: 2, Failures: 2, Errors: 0" "do not iterate in the order they were added" \
+    && red ${MPICBG_RED_EDB6FC2_REF} 'DeterminismPropertyTest#oneThreadWithASeedIsBitIdenticalAcrossRunsAndTileOrders' \
+        "Tests run: 1, Failures: 1, Errors: 0" "one thread with a seed gave different models" \
+    && red ${MPICBG_RED_FB14753_REF} 'DeterminismPropertyTest#theColouredScheduleIsBitIdenticalWhateverTheThreadCount' \
+        "Tests run: 1, Failures: 1, Errors: 0" "the coloured schedule gave different models" \
     && git fetch -q --depth 1 ${MPICBG_REPO} ${MPICBG_REF} \
     && git checkout -q FETCH_HEAD \
     && mvn -B clean install -pl mpicbg -am \
-        -Dtest='TileUtilConcurrentTest,TileUtilColoredTest' -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false
+        -Dtest='TileUtilConcurrentTest,TileUtilColoredTest,DeterminismPropertyTest' -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false
 
 # multiview-reconstruction 9.1.4-e11.2: release 9.1.4 + the stable link removal, the stable stitching-results XML, the
 # per-instance link-removal floor, the RANSAC filter of before 9.1 (maxTrust 4, as mpicbg's 5-argument filterRansac;
@@ -74,11 +108,23 @@ RUN git init -q . \
     && grep -q "Tests run: 1, Failures: 1, Errors: 0" target/surefire-reports/*ZarrV2PyramidFillValueTest.txt \
     && grep -q "fill_value is not 0" target/surefire-reports/*ZarrV2PyramidFillValueTest.txt \
     && echo "red as it must be: ZarrV2PyramidFillValueTest against the null fill value" \
+    && red() { git fetch -q --depth 1 ${MVRECON_REPO} "$1" && git checkout -q FETCH_HEAD \
+        && { if mvn -B clean test "-Dtest=$2" -Dsurefire.failIfNoSpecifiedTests=false; then \
+                echo "$2 passed at the red ref $1; it must fail there"; return 1; fi; } \
+        && grep -q "$3" target/surefire-reports/*DeterminismPropertyTest.txt \
+        && grep -q "$4" target/surefire-reports/*DeterminismPropertyTest.txt \
+        && echo "red as it must be: $2 at $1"; } \
+    && red ${MVRECON_RED_A6F72097C_REF} 'DeterminismPropertyTest#theLinkRemovedIsTheSameWhateverTheTileOrder' \
+        "Tests run: 1, Failures: 1, Errors: 0" "a different link was removed" \
+    && red ${MVRECON_RED_383D4ADB4_REF} 'DeterminismPropertyTest#theStitchingResultsXmlIsTheSameWhateverTheInsertionOrder' \
+        "Tests run: 1, Failures: 1, Errors: 0" "the stitching results XML differs" \
+    && red ${MVRECON_RED_C66DFF885_REF} 'DeterminismPropertyTest#eachConvergenceStrategyKeepsItsOwnFloor' \
+        "Tests run: 1, Failures: 1, Errors: 0" "making a second strategy changed the first one" \
     && git fetch -q --depth 1 ${MVRECON_REPO} ${MVRECON_REF} \
     && git checkout -q FETCH_HEAD \
     && mvn -B clean install \
-        -Dtest='RANSACDefaultFilterTest,ZarrV2PyramidFillValueTest' -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false \
-    && echo "green: both tests pass at the fork's head"
+        -Dtest='RANSACDefaultFilterTest,ZarrV2PyramidFillValueTest,DeterminismPropertyTest' -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false \
+    && echo "green: the fork's tests pass at its head"
 
 # BigStitcher-Spark 0.1.6-e11.4: release 0.1.6 + --useWholeImage, the channel-extent fix, --minMaxError, the canonical
 # pair order, the container check, detection's DoG edges and cells of before 0.1 (mirror-double, {128, 128, 64}) and
@@ -95,12 +141,22 @@ RUN git init -q . \
     && grep -q "Tests run: 3, Failures: 2, Errors: 0" target/surefire-reports/*TestMatchResultOrder.txt \
     && grep -q "the gathered order depends on how the results were collected" target/surefire-reports/*TestMatchResultOrder.txt \
     && echo "red as it must be: TestMatchResultOrder with the results gathered in collected order" \
+    && red() { git fetch -q --depth 1 ${BIGSTITCHER_SPARK_REPO} "$1" && git checkout -q FETCH_HEAD \
+        && { if mvn -B clean test "-Dtest=$2" -Dsurefire.failIfNoSpecifiedTests=false; then \
+                echo "$2 passed at the red ref $1; it must fail there"; return 1; fi; } \
+        && grep -q "$3" target/surefire-reports/*TestSolverDeterminism.txt \
+        && grep -q "$4" target/surefire-reports/*TestSolverDeterminism.txt \
+        && echo "red as it must be: $2 at $1"; } \
+    && red ${BIGSTITCHER_SPARK_RED_B2DA21D_REF} 'TestSolverDeterminism#theCanonicalPairOrderDoesNotDependOnTheInputOrder+theSameCorrespondencesInAnyOrderGiveABitIdenticalSolve' \
+        "Tests run: 2, Failures: 2, Errors: 0" "order depends on the order they came in" \
+    && red ${BIGSTITCHER_SPARK_RED_96ADEA7_REF} 'TestSolverDeterminism#minMaxErrorReachesTheIterativeStrategy' \
+        "Tests run: 1, Failures: 1, Errors: 0" "did not reach the iterative methods" \
     && git fetch -q --depth 1 ${BIGSTITCHER_SPARK_REPO} ${BIGSTITCHER_SPARK_REF} \
     && git checkout -q FETCH_HEAD \
     && mvn -B clean package -Pfatjar \
-        -Dtest='TestSparkFusionZarrChannelExtent,TestMatchResultOrder' -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false \
+        -Dtest='TestSparkFusionZarrChannelExtent,TestMatchResultOrder,TestSolverDeterminism' -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false \
     && cp target/BigStitcher-Spark-*-cluster.jar /build/app.jar \
-    && echo "green: TestMatchResultOrder passes at the fork's head"
+    && echo "green: the fork's tests pass at its head"
 
 # The jar must carry OUR forks, not released builds that happen to resolve first: each check names a member only the
 # e11bio code has. The coloured schedule and seed (mpicbg); the per-instance floor, the RANSAC filter's default maxTrust
@@ -119,6 +175,8 @@ RUN javap -p -cp /build/app.jar mpicbg.models.TileUtil | grep -q "optimizeColore
     && ! javap -c -p -cp /build/app.jar net.preibisch.bigstitcher.spark.SparkInterestPointDetection | grep -q "extendMirrorSingle" \
     && javap -c -p -cp /build/app.jar net.preibisch.bigstitcher.spark.SparkGeometricDescriptorMatching \
         | sed -n '/ inPairOrder(/,/^$/p' | grep -q "java/util/ArrayList.sort" \
+    && javap -c -p -cp /build/app.jar net.preibisch.bigstitcher.spark.Solver \
+        | sed -n '/ inCanonicalPairOrder(/,/^$/p' | grep -q "java/util/List.sort" \
     && javap -p -cp /build/app.jar net.preibisch.bigstitcher.spark.SparkFusion > /dev/null \
     && echo "fat jar carries the e11bio BigStitcher-Spark, multiview-reconstruction and mpicbg"
 
