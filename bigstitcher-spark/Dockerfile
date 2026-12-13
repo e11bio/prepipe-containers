@@ -40,6 +40,11 @@ ARG BIGSTITCHER_SPARK_ORDER_RED_REF=0446e9d8b7e46f4e585332df6cb88ed4dd580511
 # The determinism property tests' red refs, as for mpicbg above.
 ARG BIGSTITCHER_SPARK_RED_B2DA21D_REF=a17c0a3d39bb8a5fac76f54e7bbb96e3b0bfa6cd
 ARG BIGSTITCHER_SPARK_RED_96ADEA7_REF=8f4393de26d8989f604506828de1fb83c19f6208
+# The versions the fork heads above install. The red refs were made on earlier heads, and their poms name earlier
+# versions of the forks they build on, which this build does not install: every red build, and each green, is pointed
+# at these instead (a -D property overrides the pom's). None of the reds tests what those versions changed.
+ARG MPICBG_VERSION=1.6.7-e11.2
+ARG MVRECON_VERSION=9.1.4-e11.3
 
 # Stage 1: the three forks, with JDK 21. None needs JavaFX any more (multiview-reconstruction removed it in
 # e29fbca60, so the Zulu FX JDK 8 of the 8.0.0 builds is gone). The official Maven image, pinned by digest (Maven
@@ -68,6 +73,8 @@ ARG MVRECON_RED_C66DFF885_REF
 ARG MVRECON_RED_44B4B4226_REF
 ARG BIGSTITCHER_SPARK_RED_B2DA21D_REF
 ARG BIGSTITCHER_SPARK_RED_96ADEA7_REF
+ARG MPICBG_VERSION
+ARG MVRECON_VERSION
 
 # mpicbg 1.6.7-e11.2: release 1.6.7 + the disconnected-tile skip, the seeded and sorted tile order, the coloured
 # schedule, insertion-ordered matches and RANSAC overloads that draw from a generator of their own. Its own two tests
@@ -104,20 +111,20 @@ WORKDIR /build/mvrecon
 RUN git init -q . \
     && git fetch -q --depth 1 ${MVRECON_REPO} ${MVRECON_RANSAC_RED_REF} \
     && git checkout -q FETCH_HEAD \
-    && { if mvn -B clean test -Dtest=RANSACDefaultFilterTest -Dsurefire.failIfNoSpecifiedTests=false; then \
+    && { if mvn -B clean test -Dtest=RANSACDefaultFilterTest -Dsurefire.failIfNoSpecifiedTests=false -Dmpicbg.version=${MPICBG_VERSION}; then \
             echo "RANSACDefaultFilterTest passed against upstream's default maxTrust; it must fail there"; exit 1; fi; } \
     && grep -q "Tests run: 3, Failures: 2, Errors: 0" target/surefire-reports/*RANSACDefaultFilterTest.txt \
     && grep -q "dropped a match that mpicbg" target/surefire-reports/*RANSACDefaultFilterTest.txt \
     && echo "red as it must be: RANSACDefaultFilterTest against upstream's default maxTrust" \
     && git fetch -q --depth 1 ${MVRECON_REPO} ${MVRECON_FILL_RED_REF} \
     && git checkout -q FETCH_HEAD \
-    && { if mvn -B clean test -Dtest=ZarrV2PyramidFillValueTest -Dsurefire.failIfNoSpecifiedTests=false; then \
+    && { if mvn -B clean test -Dtest=ZarrV2PyramidFillValueTest -Dsurefire.failIfNoSpecifiedTests=false -Dmpicbg.version=${MPICBG_VERSION}; then \
             echo "ZarrV2PyramidFillValueTest passed against the null fill value; it must fail there"; exit 1; fi; } \
     && grep -q "Tests run: 1, Failures: 1, Errors: 0" target/surefire-reports/*ZarrV2PyramidFillValueTest.txt \
     && grep -q "fill_value is not 0" target/surefire-reports/*ZarrV2PyramidFillValueTest.txt \
     && echo "red as it must be: ZarrV2PyramidFillValueTest against the null fill value" \
     && red() { git fetch -q --depth 1 ${MVRECON_REPO} "$1" && git checkout -q FETCH_HEAD \
-        && { if mvn -B clean test "-Dtest=$2" -Dsurefire.failIfNoSpecifiedTests=false; then \
+        && { if mvn -B clean test "-Dtest=$2" -Dsurefire.failIfNoSpecifiedTests=false -Dmpicbg.version=${MPICBG_VERSION}; then \
                 echo "$2 passed at the red ref $1; it must fail there"; return 1; fi; } \
         && grep -q "$3" target/surefire-reports/*DeterminismPropertyTest.txt \
         && grep -q "$4" target/surefire-reports/*DeterminismPropertyTest.txt \
@@ -132,7 +139,7 @@ RUN git init -q . \
         "Tests run: 2, Failures: 2, Errors: 0" "computeRANSAC gave other inliers after" \
     && git fetch -q --depth 1 ${MVRECON_REPO} ${MVRECON_REF} \
     && git checkout -q FETCH_HEAD \
-    && mvn -B clean install \
+    && mvn -B clean install -Dmpicbg.version=${MPICBG_VERSION} \
         -Dtest='RANSACDefaultFilterTest,ZarrV2PyramidFillValueTest,DeterminismPropertyTest' -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false \
     && echo "green: the fork's tests pass at its head"
 
@@ -146,13 +153,13 @@ WORKDIR /build/bigstitcher-spark
 RUN git init -q . \
     && git fetch -q --depth 1 ${BIGSTITCHER_SPARK_REPO} ${BIGSTITCHER_SPARK_ORDER_RED_REF} \
     && git checkout -q FETCH_HEAD \
-    && { if mvn -B clean test -Dtest=TestMatchResultOrder -Dsurefire.failIfNoSpecifiedTests=false; then \
+    && { if mvn -B clean test -Dtest=TestMatchResultOrder -Dsurefire.failIfNoSpecifiedTests=false -Dmultiview-reconstruction.version=${MVRECON_VERSION} -Dmpicbg.mpicbg.version=${MPICBG_VERSION}; then \
             echo "TestMatchResultOrder passed with the results gathered in collected order; it must fail there"; exit 1; fi; } \
     && grep -q "Tests run: 3, Failures: 2, Errors: 0" target/surefire-reports/*TestMatchResultOrder.txt \
     && grep -q "the gathered order depends on how the results were collected" target/surefire-reports/*TestMatchResultOrder.txt \
     && echo "red as it must be: TestMatchResultOrder with the results gathered in collected order" \
     && red() { git fetch -q --depth 1 ${BIGSTITCHER_SPARK_REPO} "$1" && git checkout -q FETCH_HEAD \
-        && { if mvn -B clean test "-Dtest=$2" -Dsurefire.failIfNoSpecifiedTests=false; then \
+        && { if mvn -B clean test "-Dtest=$2" -Dsurefire.failIfNoSpecifiedTests=false -Dmultiview-reconstruction.version=${MVRECON_VERSION} -Dmpicbg.mpicbg.version=${MPICBG_VERSION}; then \
                 echo "$2 passed at the red ref $1; it must fail there"; return 1; fi; } \
         && grep -q "$3" target/surefire-reports/*TestSolverDeterminism.txt \
         && grep -q "$4" target/surefire-reports/*TestSolverDeterminism.txt \
@@ -163,7 +170,7 @@ RUN git init -q . \
         "Tests run: 1, Failures: 1, Errors: 0" "did not reach the iterative methods" \
     && git fetch -q --depth 1 ${BIGSTITCHER_SPARK_REPO} ${BIGSTITCHER_SPARK_REF} \
     && git checkout -q FETCH_HEAD \
-    && mvn -B clean package -Pfatjar \
+    && mvn -B clean package -Pfatjar -Dmultiview-reconstruction.version=${MVRECON_VERSION} -Dmpicbg.mpicbg.version=${MPICBG_VERSION} \
         -Dtest='TestSparkFusionZarrChannelExtent,TestMatchResultOrder,TestSolverDeterminism' -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false \
     && cp target/BigStitcher-Spark-*-cluster.jar /build/app.jar \
     && echo "green: the fork's tests pass at its head"
