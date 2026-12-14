@@ -33,13 +33,15 @@ ARG MVRECON_RED_C66DFF885_REF=151378dc65e0e3cb11cbdb061c02c890089965c5
 # pp-i51n4.6's: computeRANSAC seeded per call from its candidates.
 ARG MVRECON_RED_44B4B4226_REF=31915c5f39cb2a53345986cbc3c337fe2b042284
 ARG BIGSTITCHER_SPARK_REPO=https://github.com/e11bio/BigStitcher-Spark.git
-ARG BIGSTITCHER_SPARK_REF=e9eaa75bb0b4400d06d67112c705d7b3dce9fec1
+ARG BIGSTITCHER_SPARK_REF=3b4b82fa77b1b1afda88b55f736d5a91763c7087
 # The commit that adds the fork's test of match's result order without its fix: the build runs the test there and
 # requires it to fail on its own assertion, then runs it at BIGSTITCHER_SPARK_REF, where it must pass.
 ARG BIGSTITCHER_SPARK_ORDER_RED_REF=0446e9d8b7e46f4e585332df6cb88ed4dd580511
 # The determinism property tests' red refs, as for mpicbg above.
 ARG BIGSTITCHER_SPARK_RED_B2DA21D_REF=a17c0a3d39bb8a5fac76f54e7bbb96e3b0bfa6cd
 ARG BIGSTITCHER_SPARK_RED_96ADEA7_REF=8f4393de26d8989f604506828de1fb83c19f6208
+# pp-i51n4.2.5's: the commit that adds the test of --zstdChecksum, where the option is declared and does nothing.
+ARG BIGSTITCHER_SPARK_CHECKSUM_RED_REF=6d29a910db9c4209aa4e813d0632c0c48799245d
 # The versions the fork heads above install. The red refs were made on earlier heads, and their poms name earlier
 # versions of the forks they build on, which this build does not install: every red build, and each green, is pointed
 # at these instead (a -D property overrides the pom's). None of the reds tests what those versions changed.
@@ -73,6 +75,7 @@ ARG MVRECON_RED_C66DFF885_REF
 ARG MVRECON_RED_44B4B4226_REF
 ARG BIGSTITCHER_SPARK_RED_B2DA21D_REF
 ARG BIGSTITCHER_SPARK_RED_96ADEA7_REF
+ARG BIGSTITCHER_SPARK_CHECKSUM_RED_REF
 ARG MPICBG_VERSION
 ARG MVRECON_VERSION
 
@@ -143,12 +146,13 @@ RUN git init -q . \
         -Dtest='RANSACDefaultFilterTest,ZarrV2PyramidFillValueTest,DeterminismPropertyTest' -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false \
     && echo "green: the fork's tests pass at its head"
 
-# BigStitcher-Spark 0.1.6-e11.5: release 0.1.6 + --useWholeImage, the channel-extent fix, --minMaxError, the canonical
-# pair order, the container check, detection's DoG edges and cells of before 0.1 (mirror-double, {128, 128, 64}) and
-# match's results in the canonical pair order; its pom names the two forks above and n5-zarr 2.0.2. The last comes
-# with a test, run red first: at the commit that adds it, without its fix, where it must fail on its own assertion (a
-# pass, or a failure of any other kind, stops the build), then at the fork's head, where it must pass. -Pfatjar
-# attaches the Spark-free shaded jar with the classifier "cluster"; the plain jar beside it is NOT the one to ship.
+# BigStitcher-Spark 0.1.6-e11.6: release 0.1.6 + --useWholeImage, the channel-extent fix, --minMaxError, the canonical
+# pair order, the container check, detection's DoG edges and cells of before 0.1 (mirror-double, {128, 128, 64}),
+# match's results in the canonical pair order and --zstdChecksum; its pom names the two forks above and n5-zarr 2.0.2.
+# The last two come with tests, run red first: each at the commit that adds it, without its fix, where it must fail on
+# its own assertions (a pass, or a failure of any other kind, stops the build), then at the fork's head, where they
+# must pass. -Pfatjar attaches the Spark-free shaded jar with the classifier "cluster"; the plain jar beside it is NOT
+# the one to ship.
 WORKDIR /build/bigstitcher-spark
 RUN git init -q . \
     && git fetch -q --depth 1 ${BIGSTITCHER_SPARK_REPO} ${BIGSTITCHER_SPARK_ORDER_RED_REF} \
@@ -158,6 +162,13 @@ RUN git init -q . \
     && grep -q "Tests run: 3, Failures: 2, Errors: 0" target/surefire-reports/*TestMatchResultOrder.txt \
     && grep -q "the gathered order depends on how the results were collected" target/surefire-reports/*TestMatchResultOrder.txt \
     && echo "red as it must be: TestMatchResultOrder with the results gathered in collected order" \
+    && git fetch -q --depth 1 ${BIGSTITCHER_SPARK_REPO} ${BIGSTITCHER_SPARK_CHECKSUM_RED_REF} \
+    && git checkout -q FETCH_HEAD \
+    && { if mvn -B clean test -Dtest=TestZstdChecksum -Dsurefire.failIfNoSpecifiedTests=false -Dmultiview-reconstruction.version=${MVRECON_VERSION} -Dmpicbg.mpicbg.version=${MPICBG_VERSION}; then \
+            echo "TestZstdChecksum passed with --zstdChecksum doing nothing; it must fail there"; exit 1; fi; } \
+    && grep -q "Tests run: 8, Failures: 5, Errors: 0" target/surefire-reports/*TestZstdChecksum.txt \
+    && grep -q "the number read back as wrong voxels" target/surefire-reports/*TestZstdChecksum.txt \
+    && echo "red as it must be: TestZstdChecksum with --zstdChecksum doing nothing" \
     && red() { git fetch -q --depth 1 ${BIGSTITCHER_SPARK_REPO} "$1" && git checkout -q FETCH_HEAD \
         && { if mvn -B clean test "-Dtest=$2" -Dsurefire.failIfNoSpecifiedTests=false -Dmultiview-reconstruction.version=${MVRECON_VERSION} -Dmpicbg.mpicbg.version=${MPICBG_VERSION}; then \
                 echo "$2 passed at the red ref $1; it must fail there"; return 1; fi; } \
@@ -171,7 +182,7 @@ RUN git init -q . \
     && git fetch -q --depth 1 ${BIGSTITCHER_SPARK_REPO} ${BIGSTITCHER_SPARK_REF} \
     && git checkout -q FETCH_HEAD \
     && mvn -B clean package -Pfatjar -Dmultiview-reconstruction.version=${MVRECON_VERSION} -Dmpicbg.mpicbg.version=${MPICBG_VERSION} \
-        -Dtest='TestSparkFusionZarrChannelExtent,TestMatchResultOrder,TestSolverDeterminism' -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false \
+        -Dtest='TestSparkFusionZarrChannelExtent,TestMatchResultOrder,TestSolverDeterminism,TestZstdChecksum' -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false \
     && cp target/BigStitcher-Spark-*-cluster.jar /build/app.jar \
     && echo "green: the fork's tests pass at its head"
 
@@ -179,8 +190,9 @@ RUN git init -q . \
 # e11bio code has. The coloured schedule and seed, and RANSAC's overloads taking a generator (mpicbg); the per-instance
 # floor, the RANSAC filter's default maxTrust of 4, the pyramid levels' fill value and RANSAC's per-call seed
 # (multiview-reconstruction); the Solver's --minMaxError, detection's
-# mirror-double edges and match's sorted results (BigStitcher-Spark: inPairOrder sorts, which the red ref's does not);
-# and the renamed fusion class must be there.
+# mirror-double edges, match's sorted results (inPairOrder sorts, which the red ref's does not) and the container's
+# zstd checksum (containerCompression sets it, which the red ref's does not, and the command uses that method)
+# (BigStitcher-Spark); and the renamed fusion class must be there.
 RUN javap -p -cp /build/app.jar mpicbg.models.TileUtil | grep -q "optimizeColored" \
     && javap -p -cp /build/app.jar mpicbg.models.TileUtil | grep -q "defaultSeed" \
     && javap -p -cp /build/app.jar mpicbg.models.AbstractModel | grep -q "filterRansac(.*java.util.Random)" \
@@ -198,6 +210,10 @@ RUN javap -p -cp /build/app.jar mpicbg.models.TileUtil | grep -q "optimizeColore
         | sed -n '/ inPairOrder(/,/^$/p' | grep -q "java/util/ArrayList.sort" \
     && javap -c -p -cp /build/app.jar net.preibisch.bigstitcher.spark.Solver \
         | sed -n '/ inCanonicalPairOrder(/,/^$/p' | grep -q "java/util/List.sort" \
+    && javap -c -p -cp /build/app.jar net.preibisch.bigstitcher.spark.CreateFusionContainer \
+        | sed -n '/ containerCompression(/,/^$/p' | grep -q "setUseChecksums" \
+    && javap -c -p -cp /build/app.jar net.preibisch.bigstitcher.spark.CreateFusionContainer \
+        | sed -n '/ call() throws/,/^$/p' | grep -q "containerCompression" \
     && javap -p -cp /build/app.jar net.preibisch.bigstitcher.spark.SparkFusion > /dev/null \
     && echo "fat jar carries the e11bio BigStitcher-Spark, multiview-reconstruction and mpicbg"
 
