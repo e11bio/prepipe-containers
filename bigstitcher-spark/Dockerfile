@@ -21,7 +21,7 @@ ARG MPICBG_RED_FB14753_REF=d2fe0a14ab0977c6bc4da1c7f6cef7b07ea58e80
 # pp-i51n4.6's: RANSAC drawing from a generator of its own.
 ARG MPICBG_RED_BCEEAAD_REF=c00610888ac906f7dc9480467c412cc79a1d40b7
 ARG MVRECON_REPO=https://github.com/e11bio/multiview-reconstruction.git
-ARG MVRECON_REF=90c2eca6b5ce9950487fc49da3d5502bcc1d440f
+ARG MVRECON_REF=e67b70aec2ec5e2abccdd7622337dffc6a5b5038
 # The two commits that add the fork's own tests without their fixes: the build runs each test there and requires it
 # to fail on its own assertion, then runs both at MVRECON_REF, where they must pass.
 ARG MVRECON_RANSAC_RED_REF=1791a7675e2d5d414aa8912b7a6b7325de1e2cdd
@@ -33,7 +33,7 @@ ARG MVRECON_RED_C66DFF885_REF=151378dc65e0e3cb11cbdb061c02c890089965c5
 # pp-i51n4.6's: computeRANSAC seeded per call from its candidates.
 ARG MVRECON_RED_44B4B4226_REF=31915c5f39cb2a53345986cbc3c337fe2b042284
 ARG BIGSTITCHER_SPARK_REPO=https://github.com/e11bio/BigStitcher-Spark.git
-ARG BIGSTITCHER_SPARK_REF=3b4b82fa77b1b1afda88b55f736d5a91763c7087
+ARG BIGSTITCHER_SPARK_REF=7c8ad0a277f3a718344ea84dfeeac589d64e1e21
 # The commit that adds the fork's test of match's result order without its fix: the build runs the test there and
 # requires it to fail on its own assertion, then runs it at BIGSTITCHER_SPARK_REF, where it must pass.
 ARG BIGSTITCHER_SPARK_ORDER_RED_REF=0446e9d8b7e46f4e585332df6cb88ed4dd580511
@@ -46,7 +46,7 @@ ARG BIGSTITCHER_SPARK_CHECKSUM_RED_REF=6d29a910db9c4209aa4e813d0632c0c48799245d
 # versions of the forks they build on, which this build does not install: every red build, and each green, is pointed
 # at these instead (a -D property overrides the pom's). None of the reds tests what those versions changed.
 ARG MPICBG_VERSION=1.6.7-e11.2
-ARG MVRECON_VERSION=9.1.4-e11.3
+ARG MVRECON_VERSION=9.1.4-e11.3-c2jqc.1
 
 # Stage 1: the three forks, with JDK 21. None needs JavaFX any more (multiview-reconstruction removed it in
 # e29fbca60, so the Zulu FX JDK 8 of the 8.0.0 builds is gone). The official Maven image, pinned by digest (Maven
@@ -143,7 +143,7 @@ RUN git init -q . \
     && git fetch -q --depth 1 ${MVRECON_REPO} ${MVRECON_REF} \
     && git checkout -q FETCH_HEAD \
     && mvn -B clean install -Dmpicbg.version=${MPICBG_VERSION} \
-        -Dtest='RANSACDefaultFilterTest,ZarrV2PyramidFillValueTest,DeterminismPropertyTest' -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false \
+        -Dtest='RANSACDefaultFilterTest,ZarrV2PyramidFillValueTest,DeterminismPropertyTest,NonRigidFixedViewsTest' -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false \
     && echo "green: the fork's tests pass at its head"
 
 # BigStitcher-Spark 0.1.6-e11.6: release 0.1.6 + --useWholeImage, the channel-extent fix, --minMaxError, the canonical
@@ -182,7 +182,7 @@ RUN git init -q . \
     && git fetch -q --depth 1 ${BIGSTITCHER_SPARK_REPO} ${BIGSTITCHER_SPARK_REF} \
     && git checkout -q FETCH_HEAD \
     && mvn -B clean package -Pfatjar -Dmultiview-reconstruction.version=${MVRECON_VERSION} -Dmpicbg.mpicbg.version=${MPICBG_VERSION} \
-        -Dtest='TestSparkFusionZarrChannelExtent,TestMatchResultOrder,TestSolverDeterminism,TestZstdChecksum' -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false \
+        -Dtest='TestSparkFusionZarrChannelExtent,TestMatchResultOrder,TestSolverDeterminism,TestZstdChecksum,TestNonRigidFusionFixedViews' -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false \
     && cp target/BigStitcher-Spark-*-cluster.jar /build/app.jar \
     && echo "green: the fork's tests pass at its head"
 
@@ -192,8 +192,12 @@ RUN git init -q . \
 # (multiview-reconstruction); the Solver's --minMaxError, detection's
 # mirror-double edges, match's sorted results (inPairOrder sorts, which the red ref's does not) and the container's
 # zstd checksum (containerCompression sets it, which the red ref's does not, and the command uses that method)
-# (BigStitcher-Spark); and the renamed fusion class must be there.
+# (BigStitcher-Spark); and the renamed fusion class must be there. A test image for e11bio pp-c2jqc also checks the
+# non-rigid fusion's views held still and grid donors: NonRigidTools' warpedWorldPosition (multiview-reconstruction)
+# and SparkNonRigidFusion's referencePointRows (BigStitcher-Spark).
 RUN javap -p -cp /build/app.jar mpicbg.models.TileUtil | grep -q "optimizeColored" \
+    && javap -p -cp /build/app.jar net.preibisch.mvrecon.process.fusion.transformed.nonrigid.NonRigidTools | grep -q "warpedWorldPosition" \
+    && javap -p -cp /build/app.jar net.preibisch.bigstitcher.spark.SparkNonRigidFusion | grep -q "referencePointRows" \
     && javap -p -cp /build/app.jar mpicbg.models.TileUtil | grep -q "defaultSeed" \
     && javap -p -cp /build/app.jar mpicbg.models.AbstractModel | grep -q "filterRansac(.*java.util.Random)" \
     && javap -p -cp /build/app.jar net.preibisch.mvrecon.process.interestpointregistration.pairwise.methods.ransac.RANSAC \
