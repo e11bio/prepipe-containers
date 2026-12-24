@@ -21,11 +21,13 @@ ARG MPICBG_RED_FB14753_REF=d2fe0a14ab0977c6bc4da1c7f6cef7b07ea58e80
 # pp-i51n4.6's: RANSAC drawing from a generator of its own.
 ARG MPICBG_RED_BCEEAAD_REF=c00610888ac906f7dc9480467c412cc79a1d40b7
 ARG MVRECON_REPO=https://github.com/e11bio/multiview-reconstruction.git
-ARG MVRECON_REF=e67b70aec2ec5e2abccdd7622337dffc6a5b5038
+ARG MVRECON_REF=c5f4b8309d1da4c395e28385ff7929667e694075
 # The two commits that add the fork's own tests without their fixes: the build runs each test there and requires it
 # to fail on its own assertion, then runs both at MVRECON_REF, where they must pass.
 ARG MVRECON_RANSAC_RED_REF=1791a7675e2d5d414aa8912b7a6b7325de1e2cdd
 ARG MVRECON_FILL_RED_REF=25bb3ea7446e4f4c6af2e335f8528c73bdfe4f31
+# pp-pm328's: the commit that adds the test of a used view with no interest point list, before the fix.
+ARG MVRECON_NOLIST_RED_REF=3e2734e4d172b262d2f1ef57632dd8d30b31413b
 # The determinism property tests' red refs, as for mpicbg above.
 ARG MVRECON_RED_A6F72097C_REF=775f2e865aeca930b12c3972e816540a270533f0
 ARG MVRECON_RED_383D4ADB4_REF=4b08c1b54603e626184e99b4370cc58c6b7c3a3a
@@ -33,7 +35,7 @@ ARG MVRECON_RED_C66DFF885_REF=151378dc65e0e3cb11cbdb061c02c890089965c5
 # pp-i51n4.6's: computeRANSAC seeded per call from its candidates.
 ARG MVRECON_RED_44B4B4226_REF=31915c5f39cb2a53345986cbc3c337fe2b042284
 ARG BIGSTITCHER_SPARK_REPO=https://github.com/e11bio/BigStitcher-Spark.git
-ARG BIGSTITCHER_SPARK_REF=7c8ad0a277f3a718344ea84dfeeac589d64e1e21
+ARG BIGSTITCHER_SPARK_REF=b27dabb99e758cca28bac288542ba2a229e00435
 # The commit that adds the fork's test of match's result order without its fix: the build runs the test there and
 # requires it to fail on its own assertion, then runs it at BIGSTITCHER_SPARK_REF, where it must pass.
 ARG BIGSTITCHER_SPARK_ORDER_RED_REF=0446e9d8b7e46f4e585332df6cb88ed4dd580511
@@ -42,11 +44,13 @@ ARG BIGSTITCHER_SPARK_RED_B2DA21D_REF=a17c0a3d39bb8a5fac76f54e7bbb96e3b0bfa6cd
 ARG BIGSTITCHER_SPARK_RED_96ADEA7_REF=8f4393de26d8989f604506828de1fb83c19f6208
 # pp-i51n4.2.5's: the commit that adds the test of --zstdChecksum, where the option is declared and does nothing.
 ARG BIGSTITCHER_SPARK_CHECKSUM_RED_REF=6d29a910db9c4209aa4e813d0632c0c48799245d
+# pp-pddaq's: the commit that adds the test of --preserveAnisotropy on the world side, before the fix.
+ARG BIGSTITCHER_SPARK_ANISO_RED_REF=1032e71503f9fde7a415292aea57a9b9f3c75baf
 # The versions the fork heads above install. The red refs were made on earlier heads, and their poms name earlier
 # versions of the forks they build on, which this build does not install: every red build, and each green, is pointed
 # at these instead (a -D property overrides the pom's). None of the reds tests what those versions changed.
 ARG MPICBG_VERSION=1.6.7-e11.2
-ARG MVRECON_VERSION=9.1.4-e11.3-c2jqc.1
+ARG MVRECON_VERSION=9.1.4-e11.4
 
 # Stage 1: the three forks, with JDK 21. None needs JavaFX any more (multiview-reconstruction removed it in
 # e29fbca60, so the Zulu FX JDK 8 of the 8.0.0 builds is gone). The official Maven image, pinned by digest (Maven
@@ -62,6 +66,7 @@ ARG MVRECON_REPO
 ARG MVRECON_REF
 ARG MVRECON_RANSAC_RED_REF
 ARG MVRECON_FILL_RED_REF
+ARG MVRECON_NOLIST_RED_REF
 ARG BIGSTITCHER_SPARK_REPO
 ARG BIGSTITCHER_SPARK_REF
 ARG BIGSTITCHER_SPARK_ORDER_RED_REF
@@ -76,6 +81,7 @@ ARG MVRECON_RED_44B4B4226_REF
 ARG BIGSTITCHER_SPARK_RED_B2DA21D_REF
 ARG BIGSTITCHER_SPARK_RED_96ADEA7_REF
 ARG BIGSTITCHER_SPARK_CHECKSUM_RED_REF
+ARG BIGSTITCHER_SPARK_ANISO_RED_REF
 ARG MPICBG_VERSION
 ARG MVRECON_VERSION
 
@@ -104,7 +110,8 @@ RUN git init -q . \
     && mvn -B clean install -pl mpicbg -am \
         -Dtest='TileUtilConcurrentTest,TileUtilColoredTest,DeterminismPropertyTest' -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false
 
-# multiview-reconstruction 9.1.4-e11.3: release 9.1.4 + the stable link removal, the stable stitching-results XML, the
+# multiview-reconstruction 9.1.4-e11.4: 9.1.4-e11.3 + the non-rigid fusion's views held still and grid donors, and a used
+# view with no interest point list taken as one without points (pp-c2jqc, pp-pm328). 9.1.4-e11.3: release 9.1.4 + the stable link removal, the stable stitching-results XML, the
 # per-instance link-removal floor, RANSAC seeded per call from its candidates, the RANSAC filter of before 9.1 (maxTrust
 # 4, as mpicbg's 5-argument filterRansac; upstream's default is 3) and fill_value 0 on every zarr v2 pyramid level
 # (upstream's is null); its pom names mpicbg 1.6.7-e11.2. The last two come with tests, run red first: each at the
@@ -140,13 +147,22 @@ RUN git init -q . \
         "Tests run: 1, Failures: 1, Errors: 0" "making a second strategy changed the first one" \
     && red ${MVRECON_RED_44B4B4226_REF} 'DeterminismPropertyTest#aPairsInliersDoNotDependOnEarlierRansacCallsInTheJvm+aPairsInliersDoNotDependOnRansacCallsRunningAlongside' \
         "Tests run: 2, Failures: 2, Errors: 0" "computeRANSAC gave other inliers after" \
+    && git fetch -q --depth 1 ${MVRECON_REPO} ${MVRECON_NOLIST_RED_REF} \
+    && git checkout -q FETCH_HEAD \
+    && { if mvn -B clean test -Dtest='NonRigidFixedViewsTest#aUsedViewWithNoInterestPointListHasNoPoints' -Dsurefire.failIfNoSpecifiedTests=false -Dmpicbg.version=${MPICBG_VERSION}; then \
+            echo "NonRigidFixedViewsTest passed with a missing interest point list dereferenced; it must fail there"; exit 1; fi; } \
+    && grep -q "Tests run: 1, Failures: 0, Errors: 1" target/surefire-reports/*NonRigidFixedViewsTest.txt \
+    && grep -q "ViewInterestPointLists.contains(String)" target/surefire-reports/*NonRigidFixedViewsTest.txt \
+    && echo "red as it must be: NonRigidFixedViewsTest with a missing interest point list dereferenced" \
     && git fetch -q --depth 1 ${MVRECON_REPO} ${MVRECON_REF} \
     && git checkout -q FETCH_HEAD \
     && mvn -B clean install -Dmpicbg.version=${MPICBG_VERSION} \
         -Dtest='RANSACDefaultFilterTest,ZarrV2PyramidFillValueTest,DeterminismPropertyTest,NonRigidFixedViewsTest' -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false \
     && echo "green: the fork's tests pass at its head"
 
-# BigStitcher-Spark 0.1.6-e11.6: release 0.1.6 + --useWholeImage, the channel-extent fix, --minMaxError, the canonical
+# BigStitcher-Spark 0.1.6-e11.7: 0.1.6-e11.6 + the non-rigid fusion's views held still, grid donors, the grids' spacing,
+# alpha and expansion as options, its reference points written out, and --preserveAnisotropy's scale on the world side
+# (pp-c2jqc, pp-pddaq); its pom names multiview-reconstruction 9.1.4-e11.4. 0.1.6-e11.6: release 0.1.6 + --useWholeImage, the channel-extent fix, --minMaxError, the canonical
 # pair order, the container check, detection's DoG edges and cells of before 0.1 (mirror-double, {128, 128, 64}),
 # match's results in the canonical pair order and --zstdChecksum; its pom names the two forks above and n5-zarr 2.0.2.
 # The last two come with tests, run red first: each at the commit that adds it, without its fix, where it must fail on
@@ -179,6 +195,13 @@ RUN git init -q . \
         "Tests run: 2, Failures: 2, Errors: 0" "order depends on the order they came in" \
     && red ${BIGSTITCHER_SPARK_RED_96ADEA7_REF} 'TestSolverDeterminism#minMaxErrorReachesTheIterativeStrategy' \
         "Tests run: 1, Failures: 1, Errors: 0" "did not reach the iterative methods" \
+    && git fetch -q --depth 1 ${BIGSTITCHER_SPARK_REPO} ${BIGSTITCHER_SPARK_ANISO_RED_REF} \
+    && git checkout -q FETCH_HEAD \
+    && { if mvn -B clean test -Dtest='TestNonRigidFusionFixedViews#anisotropyScalesWorldZNotEachViewsOwnZ' -Dsurefire.failIfNoSpecifiedTests=false -Dmultiview-reconstruction.version=${MVRECON_VERSION} -Dmpicbg.mpicbg.version=${MPICBG_VERSION}; then \
+            echo "TestNonRigidFusionFixedViews passed with the z scale appended; it must fail there"; exit 1; fi; } \
+    && grep -q "Tests run: 1, Failures: 1, Errors: 0" target/surefire-reports/*TestNonRigidFusionFixedViews.txt \
+    && grep -q "the box's top is the world's top / factor" target/surefire-reports/*TestNonRigidFusionFixedViews.txt \
+    && echo "red as it must be: TestNonRigidFusionFixedViews with the z scale appended" \
     && git fetch -q --depth 1 ${BIGSTITCHER_SPARK_REPO} ${BIGSTITCHER_SPARK_REF} \
     && git checkout -q FETCH_HEAD \
     && mvn -B clean package -Pfatjar -Dmultiview-reconstruction.version=${MVRECON_VERSION} -Dmpicbg.mpicbg.version=${MPICBG_VERSION} \
@@ -192,12 +215,14 @@ RUN git init -q . \
 # (multiview-reconstruction); the Solver's --minMaxError, detection's
 # mirror-double edges, match's sorted results (inPairOrder sorts, which the red ref's does not) and the container's
 # zstd checksum (containerCompression sets it, which the red ref's does not, and the command uses that method)
-# (BigStitcher-Spark); and the renamed fusion class must be there. A test image for e11bio pp-c2jqc also checks the
-# non-rigid fusion's views held still and grid donors: NonRigidTools' warpedWorldPosition (multiview-reconstruction)
-# and SparkNonRigidFusion's referencePointRows (BigStitcher-Spark).
+# (BigStitcher-Spark); and the renamed fusion class must be there. For e11bio pp-c2jqc it also checks the non-rigid
+# fusion's views held still and grid donors: NonRigidTools' warpedWorldPosition (multiview-reconstruction) and
+# SparkNonRigidFusion's referencePointRows, whose injectAnisotropy preconcatenates its scale (pp-pddaq; BigStitcher-Spark).
 RUN javap -p -cp /build/app.jar mpicbg.models.TileUtil | grep -q "optimizeColored" \
     && javap -p -cp /build/app.jar net.preibisch.mvrecon.process.fusion.transformed.nonrigid.NonRigidTools | grep -q "warpedWorldPosition" \
     && javap -p -cp /build/app.jar net.preibisch.bigstitcher.spark.SparkNonRigidFusion | grep -q "referencePointRows" \
+    && javap -c -p -cp /build/app.jar net.preibisch.bigstitcher.spark.SparkNonRigidFusion \
+        | sed -n '/ injectAnisotropy(/,/^$/p' | grep -q "preconcatenateTransform" \
     && javap -p -cp /build/app.jar mpicbg.models.TileUtil | grep -q "defaultSeed" \
     && javap -p -cp /build/app.jar mpicbg.models.AbstractModel | grep -q "filterRansac(.*java.util.Random)" \
     && javap -p -cp /build/app.jar net.preibisch.mvrecon.process.interestpointregistration.pairwise.methods.ransac.RANSAC \
